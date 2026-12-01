@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TaskForge</string>
+    <string name="notification_listener_label">TaskForge Trigger &amp; Auto-Reply Notifikasi</string>
+    <string name="accessibility_service_label">TaskForge Auto-Klik &amp; Deteksi Aplikasi</string>
+    <string name="accessibility_service_description">Memungkinkan TaskForge mendeteksi aplikasi yang dibuka (Trigger App Dibuka) dan menjalankan aksi Auto-Klik, Swipe, Input Teks, serta Kunci Layar sesuai aturan buatan Anda.</string>
+    <string name="quick_tile_label">TaskForge Cepat</string>
+    <string name="widget_label">Pintasan Task TaskForge</string>
+    <string name="widget_run_default">Jalankan Task</string>
+</resources>
