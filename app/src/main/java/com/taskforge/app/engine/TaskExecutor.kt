@@ -4,10 +4,14 @@ import com.taskforge.app.data.model.ActionStep
 import com.taskforge.app.data.model.ActionType
 import com.taskforge.app.data.model.TaskEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.util.UUID
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -98,10 +102,14 @@ class TaskExecutor(
 
         val localVars = initialLocalVars.toMutableMap()
         val globalVars = variableStore.getAllGlobalVariables().toMutableMap()
-        val systemVars = systemVariables.getSnapshot()
+        var systemVars = systemVariables.getSnapshot()
 
         val jumpMap = buildControlFlowMap(steps)
         val loopStack = ArrayDeque<LoopFrame>()
+        val runKey = if (depth == 0) UUID.randomUUID().toString() else null
+        if (runKey != null) {
+            currentCoroutineContext()[Job]?.let { stateHolder?.registerJob(runKey, it) }
+        }
 
         var pc = 0
         var executedCount = 0
@@ -118,9 +126,17 @@ class TaskExecutor(
                 }
 
                 val step = steps[pc]
-                stateHolder?.setRunningStep(task.id, pc, task.name)
+                if (runKey != null) {
+                    stateHolder?.setRunningStep(runKey, task.id, pc, task.name)
+                }
 
                 if (!step.enabled) {
+                    if (step.type == ActionType.END_FOR) {
+                        val matchingFor = jumpMap.endForToFor[pc]
+                        if (loopStack.lastOrNull()?.forIndex == matchingFor) {
+                            loopStack.removeLast()
+                        }
+                    }
                     pc = skipDisabledBlockOrStep(step, pc, jumpMap)
                     continue
                 }
@@ -128,7 +144,11 @@ class TaskExecutor(
                 if (step.type != ActionType.IF && step.condition != null) {
                     val condOk = ConditionEvaluator.evaluate(step.condition, localVars, globalVars, systemVars)
                     if (!condOk) {
-                        pc++
+                        pc = if (step.type == ActionType.FOR_LOOP) {
+                            (jumpMap.forToEndFor[pc] ?: pc) + 1
+                        } else {
+                            pc + 1
+                        }
                         continue
                     }
                 }
@@ -209,6 +229,7 @@ class TaskExecutor(
                             systemVars
                         ).toLongOrNull()?.coerceIn(0L, 60_000L) ?: 1000L
                         delay(ms)
+                        systemVars = systemVariables.getSnapshot()
                         pc++
                     }
 
@@ -238,6 +259,9 @@ class TaskExecutor(
                             )
                             if (!subResult.success) hasError = true
                             notes.add("Sub-task '${target.name}': ${subResult.summary}")
+                            globalVars.clear()
+                            globalVars.putAll(variableStore.getAllGlobalVariables())
+                            systemVars = systemVariables.getSnapshot()
                         }
                         pc++
                     }
@@ -301,7 +325,7 @@ class TaskExecutor(
                             val current = (localVars[varName] ?: globalVars[varName])?.toDoubleOrNull() ?: 0.0
                             var next = current + delta
                             if (wrapAround > 0) {
-                                next = ((next.toInt() % wrapAround) + wrapAround) % wrapAround.toDouble()
+                                next = ((next % wrapAround) + wrapAround) % wrapAround
                             }
                             assignVariable(varName, MathEvaluator.formatDouble(next), localVars, globalVars)
                         }
@@ -421,7 +445,7 @@ class TaskExecutor(
                         ).toIntOrNull() ?: 100
                         val lo = kotlin.math.min(minVal, maxVal)
                         val hi = kotlin.math.max(minVal, maxVal)
-                        val picked = Random.nextInt(lo, hi + 1).toString()
+                        val picked = Random.nextLong(lo.toLong(), hi.toLong() + 1L).toInt().toString()
                         val outVar = VariableResolver.normalizeName(
                             step.params["outputVar"].orEmpty().ifBlank { "%rand" }
                         )
@@ -446,6 +470,7 @@ class TaskExecutor(
                         val msg = habitStore?.checkInByTitle(title, delta)
                         if (msg != null) {
                             notes.add(msg)
+                            systemVars = systemVariables.getSnapshot()
                         } else {
                             hasError = true
                             notes.add("Habit tidak ditemukan: '$title'")
@@ -465,18 +490,28 @@ class TaskExecutor(
                             notes.add(result.message)
                         }
                         result.outputVars.forEach { (k, v) ->
-                            assignVariable(VariableResolver.normalizeName(k), v, localVars, globalVars)
+                            val normalized = VariableResolver.normalizeName(k)
+                            if (normalized in EPHEMERAL_SYSTEM_OUTPUT_VARS) {
+                                localVars[normalized] = v
+                            } else {
+                                assignVariable(normalized, v, localVars, globalVars)
+                            }
                         }
+                        systemVars = systemVariables.getSnapshot()
                         pc++
                     }
                 }
             }
         } catch (ce: CancellationException) {
             val duration = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-            logSink.recordLog(sourceType, sourceName, "ERROR", "Task dibatalkan oleh pengguna", duration)
+            withContext(NonCancellable) {
+                logSink.recordLog(sourceType, sourceName, "ERROR", "Task dibatalkan oleh pengguna", duration)
+            }
             throw ce
         } finally {
-            stateHolder?.setRunningStep(null, -1, null)
+            if (runKey != null) {
+                stateHolder?.clearRunningRun(runKey)
+            }
         }
 
         val duration = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
@@ -506,6 +541,7 @@ class TaskExecutor(
     private fun skipDisabledBlockOrStep(step: ActionStep, pc: Int, jumpMap: ControlFlowMap): Int {
         return when (step.type) {
             ActionType.IF -> (jumpMap.ifToEndIf[pc] ?: pc) + 1
+            ActionType.ELSE -> (jumpMap.elseToEndIf[pc] ?: pc) + 1
             ActionType.FOR_LOOP -> (jumpMap.forToEndFor[pc] ?: pc) + 1
             else -> pc + 1
         }
@@ -572,6 +608,7 @@ class TaskExecutor(
     companion object {
         const val MAX_STEPS_PER_RUN = 1000
         const val MAX_RECURSION_DEPTH = 10
+        private val EPHEMERAL_SYSTEM_OUTPUT_VARS = setOf("%HTTP_STATUS", "%HTTP_DATA")
 
         fun expandLoopItems(expr: String): List<String> {
             val trimmed = expr.trim()
@@ -579,10 +616,11 @@ class TaskExecutor(
             val rangeRegex = Regex("^(-?\\d+):(-?\\d+)(?::(-?\\d+))?$")
             val match = rangeRegex.matchEntire(trimmed)
             if (match != null) {
-                val start = match.groupValues[1].toInt()
-                val end = match.groupValues[2].toInt()
-                val rawStep = match.groupValues[3].takeIf { it.isNotEmpty() }?.toInt()
-                    ?: if (start <= end) 1 else -1
+                val start = match.groupValues[1].toIntOrNull() ?: return emptyList()
+                val end = match.groupValues[2].toIntOrNull() ?: return emptyList()
+                val rawStep = match.groupValues[3].takeIf { it.isNotEmpty() }?.let {
+                    it.toIntOrNull() ?: return emptyList()
+                } ?: if (start <= end) 1 else -1
                 if (rawStep == 0) return emptyList()
                 val out = mutableListOf<String>()
                 var cur = start

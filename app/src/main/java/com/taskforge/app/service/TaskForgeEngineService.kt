@@ -3,6 +3,8 @@ package com.taskforge.app.service
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothDevice
@@ -69,6 +71,8 @@ class TaskForgeEngineService : Service(), SensorEventListener {
     private var shakeRegistered = false
     private var locationRegistered = false
     private var lastShakeAt = 0L
+    private var scheduledTimeIds = emptySet<String>()
+    private var scheduledIntervalIds = emptySet<String>()
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -187,7 +191,7 @@ class TaskForgeEngineService : Service(), SensorEventListener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startAsForeground(activeProfileCount: Int) {
+    private fun buildEngineNotification(activeProfileCount: Int): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             100,
@@ -201,22 +205,36 @@ class TaskForgeEngineService : Service(), SensorEventListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, TaskForgeApp.CHANNEL_ENGINE)
+        return NotificationCompat.Builder(this, TaskForgeApp.CHANNEL_ENGINE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("TaskForge v2 Aktif")
+            .setContentTitle("TaskForge v4.1 Aktif")
             .setContentText("Memantau $activeProfileCount profile aktif")
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(0, "Matikan", stopIntent)
             .build()
+    }
 
+    private fun startAsForeground(activeProfileCount: Int) {
+        val notification = buildEngineNotification(activeProfileCount)
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            val hasLoc = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (hasLoc) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
         } else {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+    }
+
+    private fun updateForegroundNotification(activeProfileCount: Int) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.notify(NOTIFICATION_ID, buildEngineNotification(activeProfileCount)) }
     }
 
     private fun registerSystemReceivers() {
@@ -291,15 +309,15 @@ class TaskForgeEngineService : Service(), SensorEventListener {
         val executor = app.container.taskExecutor
         val now = System.currentTimeMillis()
 
-        if (event is AutomationEvent.ExternalIntent && !event.targetTaskName.isNullOrBlank()) {
-            val task = repo.getTaskByName(event.targetTaskName)
-            if (task != null) {
-                val locals = event.extras.mapKeys { (k, _) -> "%intent_$k" }
-                executor.executeTask(task, sourceType = "INTENT", sourceName = event.action, initialLocalVars = locals)
-            }
+        val enabledProfiles = repo.getEnabledProfiles()
+
+        // Always reschedule TIME alarm when a TimeTick arrives, even if skipped by day/cooldown/constraint
+        if (event is AutomationEvent.TimeTick) {
+            enabledProfiles.firstOrNull {
+                it.id == event.profileId && it.triggerType == TriggerType.TIME.name
+            }?.let { scheduleTimeAlarm(it) }
         }
 
-        val enabledProfiles = repo.getEnabledProfiles()
         val extraLocals = buildEventLocals(event)
         val globalVars by lazy { mutableMapOf<String, String>() }
         var varsLoaded = false
@@ -362,9 +380,6 @@ class TaskForgeEngineService : Service(), SensorEventListener {
                             initialLocalVars = extraLocals
                         )
                     }
-                    if (profile.triggerType == TriggerType.TIME.name) {
-                        scheduleTimeAlarm(profile)
-                    }
                 }
                 TriggerDecision.NONE -> Unit
             }
@@ -402,7 +417,7 @@ class TaskForgeEngineService : Service(), SensorEventListener {
                 .distinctUntilChanged()
                 .collectLatest { keys ->
                     val enabled = keys.filter { it.enabled }
-                    startAsForeground(enabled.size)
+                    updateForegroundNotification(enabled.size)
 
                     val needsShake = enabled.any { it.triggerType == TriggerType.SHAKE.name }
                     if (needsShake) registerShakeSensor() else unregisterShakeSensor()
@@ -411,6 +426,18 @@ class TaskForgeEngineService : Service(), SensorEventListener {
                     if (needsLocation) registerLocationUpdates() else unregisterLocationUpdates()
 
                     val wm = WorkManager.getInstance(applicationContext)
+
+                    val activeTimeIds = enabled.filter { it.triggerType == TriggerType.TIME.name }.map { it.id }.toSet()
+                    val activeIntervalIds = enabled.filter { it.triggerType == TriggerType.INTERVAL.name }.map { it.id }.toSet()
+
+                    // Cancel alarms/workers for profiles that were deleted, disabled, or changed trigger type
+                    (scheduledTimeIds - activeTimeIds).forEach { staleId -> cancelTimeAlarm(staleId) }
+                    (scheduledIntervalIds - activeIntervalIds).forEach { staleId ->
+                        wm.cancelUniqueWork(IntervalTriggerWorker.workName(staleId))
+                    }
+                    scheduledTimeIds = activeTimeIds
+                    scheduledIntervalIds = activeIntervalIds
+
                     keys.forEach { profileKey ->
                         when (profileKey.triggerType) {
                             TriggerType.TIME.name -> {
@@ -443,14 +470,35 @@ class TaskForgeEngineService : Service(), SensorEventListener {
         val config = TriggerMatcher.parseConfig(profile.triggerConfigJson)
         val hour = config.getInt("hour", 7).coerceIn(0, 23)
         val minute = config.getInt("minute", 0).coerceIn(0, 59)
+        val allowedDays = config.get("days", "1,2,3,4,5,6,7")
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .toSet()
 
+        val nowMs = System.currentTimeMillis()
         val cal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis() + 1000L) {
+            if (timeInMillis <= nowMs + 1000L) {
                 add(Calendar.DAY_OF_YEAR, 1)
+            }
+            if (allowedDays.isNotEmpty()) {
+                for (i in 0 until 7) {
+                    val isoDay = when (get(Calendar.DAY_OF_WEEK)) {
+                        Calendar.MONDAY -> 1
+                        Calendar.TUESDAY -> 2
+                        Calendar.WEDNESDAY -> 3
+                        Calendar.THURSDAY -> 4
+                        Calendar.FRIDAY -> 5
+                        Calendar.SATURDAY -> 6
+                        else -> 7
+                    }
+                    if (isoDay in allowedDays) break
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
             }
         }
 

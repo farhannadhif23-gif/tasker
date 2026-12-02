@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.taskforge.app.data.repository.PresetTemplates
 import com.taskforge.app.data.model.ProfileEntity
 import com.taskforge.app.data.model.TaskEntity
 import com.taskforge.app.data.model.TriggerConfig
@@ -102,7 +103,7 @@ fun ProfilesTab(
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Jelajahi 11 Template Siap Pakai")
+                    Text("Jelajahi ${PresetTemplates.templates.size} Template Siap Pakai")
                 }
             }
         }

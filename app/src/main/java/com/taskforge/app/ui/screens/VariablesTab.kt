@@ -159,6 +159,7 @@ fun VariableEditDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var value by remember { mutableStateOf(initialValue) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -168,9 +169,14 @@ fun VariableEditDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        errorMsg = null
+                    },
                     enabled = isNew,
                     label = { Text("Nama (contoh: %Status)") },
+                    isError = errorMsg != null,
+                    supportingText = errorMsg?.let { msg -> { Text(msg, color = TaskForgeColors.Coral, fontSize = 11.sp) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -183,7 +189,14 @@ fun VariableEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, value) }) {
+            TextButton(onClick = {
+                val clean = name.trim().removePrefix("%").trim()
+                when {
+                    clean.isEmpty() -> errorMsg = "Nama variabel tidak boleh kosong"
+                    isNew && !clean.any { it.isUpperCase() } -> errorMsg = "Gunakan minimal 1 huruf besar (contoh: %Status) untuk variabel global"
+                    else -> onConfirm(name.trim(), value)
+                }
+            }) {
                 Text("Simpan", color = TaskForgeColors.Amber)
             }
         },

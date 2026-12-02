@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.taskforge.app.service.TaskForgeAccessibilityService
 import com.taskforge.app.service.TaskForgeNotificationListener
 import com.taskforge.app.ui.theme.TaskForgeColors
@@ -67,6 +69,14 @@ fun PermissionsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var refreshTick by remember { mutableIntStateOf(0) }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshTick++
+    }
+
+    val safeStartActivity: (Intent) -> Unit = { intent ->
+        runCatching { context.startActivity(intent) }
+    }
+
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { refreshTick++ }
@@ -79,10 +89,16 @@ fun PermissionsScreen(onBack: () -> Unit) {
         ActivityResultContracts.RequestPermission()
     ) { refreshTick++ }
 
+    val bgLocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
+
     val items = remember(refreshTick) {
         val overlayGranted = Settings.canDrawOverlays(context)
         val locGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val bgLocGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -118,7 +134,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 description = "Wajib untuk Trigger 'Aplikasi Dibuka', Auto-Klik, Auto-Swipe, Input Teks, dan Kunci Layar.",
                 granted = a11yGranted,
                 onAction = {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    safeStartActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }
             ),
             PermissionRowModel(
@@ -126,7 +142,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 description = "Dibutuhkan untuk memilih titik koordinat X,Y / Swipe langsung di atas layar game atau app lain.",
                 granted = overlayGranted,
                 onAction = {
-                    context.startActivity(
+                    safeStartActivity(
                         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                     )
                 }
@@ -140,11 +156,23 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             ),
             PermissionRowModel(
+                title = "Lokasi Latar Belakang (Geofence Selalu Aktif)",
+                description = "Agar Trigger Lokasi GPS tetap mendeteksi masuk/keluar area saat layar mati atau app di latar belakang.",
+                granted = locGranted && bgLocGranted,
+                onAction = {
+                    if (!locGranted) {
+                        locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        bgLocLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                }
+            ),
+            PermissionRowModel(
                 title = "Akses Pendengar Notifikasi (Auto-Reply)",
                 description = "Wajib untuk Trigger 'Notifikasi Masuk', Auto-Balas WA/Chat, Ekstrak OTP, & Hapus Notif.",
                 granted = notifListenerGranted,
                 onAction = {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    safeStartActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
             ),
             PermissionRowModel(
@@ -172,7 +200,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 description = "Diperlukan untuk mengubah Mode Dering ke Senyap.",
                 granted = dndGranted,
                 onAction = {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    safeStartActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                 }
             ),
             PermissionRowModel(
@@ -180,7 +208,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 description = "Diperlukan untuk mengubah Kecerahan Layar secara otomatis.",
                 granted = writeSettingsGranted,
                 onAction = {
-                    context.startActivity(
+                    safeStartActivity(
                         Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
                     )
                 }
@@ -191,7 +219,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 granted = exactAlarmGranted,
                 onAction = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        context.startActivity(
+                        safeStartActivity(
                             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
                         )
                     }
@@ -202,7 +230,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 description = "Mencegah sistem mematikan layanan automasi di latar belakang.",
                 granted = batteryIgnored,
                 onAction = {
-                    context.startActivity(
+                    safeStartActivity(
                         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
                     )
                 }

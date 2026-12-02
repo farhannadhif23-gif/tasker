@@ -9,6 +9,8 @@ import com.taskforge.app.engine.AutomationEvent
 class ExternalIntentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? TaskForgeApp ?: return
+        if (!app.container.repository.isEngineEnabled()) return
+        app.startEngineService()
         val bundle = intent.extras
         val extrasMap = mutableMapOf<String, String>()
         bundle?.keySet()?.forEach { key ->

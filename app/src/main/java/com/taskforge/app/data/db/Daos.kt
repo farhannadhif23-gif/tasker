@@ -132,6 +132,9 @@ interface VariableDao {
     @Query("DELETE FROM variables WHERE name = :name")
     suspend fun deleteByName(name: String)
 
+    @Query("DELETE FROM variables WHERE projectId = :projectId")
+    suspend fun deleteByProject(projectId: String)
+
     @Query("DELETE FROM variables")
     suspend fun clearAll()
 }
@@ -173,6 +176,9 @@ interface HabitDao {
 
     @Query("DELETE FROM habits WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM habits WHERE projectId = :projectId")
+    suspend fun deleteByProject(projectId: String)
 
     @Query("DELETE FROM habits")
     suspend fun clearAll()

@@ -18,6 +18,9 @@ import kotlin.coroutines.resume
 class TaskForgeAccessibilityService : AccessibilityService() {
 
     private var lastForegroundPkg: String = ""
+    private var cachedImePackages: Set<String> = emptySet()
+    private var imeCacheUpdatedAt: Long = 0L
+    private val launchableCache = LinkedHashMap<String, Boolean>(64, 0.75f, true)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,15 +50,24 @@ class TaskForgeAccessibilityService : AccessibilityService() {
         if (cls.contains("Toast", ignoreCase = true) || cls.contains("PopupWindow", ignoreCase = true)) {
             return true
         }
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val isIme = runCatching {
-            imm?.enabledInputMethodList?.any { it.packageName == pkg } == true
-        }.getOrDefault(false)
-        if (isIme) return true
+        val now = System.currentTimeMillis()
+        if (now - imeCacheUpdatedAt > 60_000L) {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            cachedImePackages = runCatching {
+                imm?.enabledInputMethodList?.map { it.packageName }.orEmpty().toSet()
+            }.getOrDefault(emptySet())
+            imeCacheUpdatedAt = now
+        }
+        if (pkg in cachedImePackages) return true
 
-        val isLaunchable = runCatching {
+        val isLaunchable = launchableCache[pkg] ?: runCatching {
             packageManager.getLaunchIntentForPackage(pkg) != null
-        }.getOrDefault(false)
+        }.getOrDefault(false).also {
+            if (launchableCache.size >= 128) {
+                launchableCache.keys.firstOrNull()?.let { firstKey -> launchableCache.remove(firstKey) }
+            }
+            launchableCache[pkg] = it
+        }
         val isLauncher = pkg.contains("launcher", ignoreCase = true) ||
             pkg.contains("home", ignoreCase = true) ||
             pkg == "com.miui.home"

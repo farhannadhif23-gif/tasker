@@ -52,8 +52,14 @@ class FloatingTargetPickerService : Service() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics
         targetSizePx = (48 * dm.density).toInt()
-        targetX = dm.widthPixels / 2
-        targetY = dm.heightPixels / 2
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            targetX = bounds.width() / 2
+            targetY = bounds.height() / 2
+        } else {
+            targetX = dm.widthPixels / 2
+            targetY = dm.heightPixels / 2
+        }
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -176,8 +182,14 @@ class FloatingTargetPickerService : Service() {
         controlBar = bar
         updateLabel()
 
-        wm.addView(ring, targetParams)
-        wm.addView(bar, barParams)
+        val added = runCatching {
+            wm.addView(ring, targetParams)
+            wm.addView(bar, barParams)
+        }.isSuccess
+        if (!added) {
+            removeOverlays()
+            stopSelf()
+        }
 
         return START_NOT_STICKY
     }

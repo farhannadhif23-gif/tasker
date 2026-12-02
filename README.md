@@ -1,8 +1,8 @@
-# TaskForge v4.0.0 — Aplikasi Automasi Android (Terinspirasi Tasker)
+# TaskForge v4.1.0 — Aplikasi Automasi Android (Terinspirasi Tasker)
 
 **TaskForge** (`com.taskforge.app`) adalah aplikasi automasi Android native berbasis **Kotlin + Jetpack Compose + Material 3 + Room + Coroutines + WorkManager** yang mengimplementasikan arsitektur inti Tasker: **Project → Profile (Trigger + Multi-Constraints AND/OR + Entry/Exit Task) → Task (Action Steps + Control Flow) → Habit Tracker → Variabel (%Lokal, %Global, %Sistem) → Run Log**.
 
-## Fitur Utama (v4.0.0)
+## Fitur Utama (v4.1.0)
 
 1. **5 Tab Utama**
    - **PROFILE**: Aturan pemicu automasi dengan *Multi-Constraints* (AND/OR), *Entry Task*, *Exit Task*, dan *Cooldown*.
@@ -40,7 +40,7 @@
 
 4. **Alat Bantu & Fitur Tambahan**
    - **Floating Crosshair Target Picker** untuk membidik koordinat layar `(X, Y)` secara presisi.
-   - **Variabel Sistem Live**: `%BATT`, `%WIFI`, `%SSID`, `%TIME`, `%DATE`, `%DAYW`, `%CLIP`, `%SCREEN`, `%RINGER`, `%APP_PKG`, `%NOTIF_TITLE`, `%NOTIF_TEXT`, `%LOC_LAT`, `%LOC_LNG`, `%RAM_FREE_MB`, `%RAM_USED_PCT`, `%STORAGE_FREE_GB`, `%HABIT_DONE_TODAY`, `%HABIT_BEST_STREAK`.
+   - **Variabel Sistem Live**: `%BATT`, `%BATT_CHARGING`, `%WIFI`, `%SSID`, `%TIME`, `%DATE`, `%DAYW`, `%TIMEMS`, `%VOLM`, `%VOLR`, `%RINGER`, `%CLIP`, `%SCREEN`, `%BRIGHT`, `%CURRENT_APP`, `%LAST_BT_DEVICE`, `%LAST_NOTIF_APP`, `%LAST_NOTIF_TITLE`, `%LAST_NOTIF_TEXT`, `%LAST_LAT`, `%LAST_LNG`, `%HTTP_STATUS`, `%HTTP_DATA`, `%RAM_FREE_MB`, `%RAM_USED_PCT`, `%STORAGE_FREE_GB`, `%HABIT_DONE_TODAY`, `%HABIT_BEST_STREAK`.
    - **14+ Template Siap Pakai** & **Simulator Event** untuk uji coba cepat.
    - **Pusat Izin HyperOS / Android 15** untuk aksesibilitas, notifikasi, overlay, lokasi, dan *Autostart*.
    - **Widget Home Screen**, **Quick Settings Tile**, serta **Ekspor / Impor Backup JSON v2**.

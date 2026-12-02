@@ -15,6 +15,7 @@ import com.taskforge.app.engine.AndroidSystemVariablesProvider
 import com.taskforge.app.engine.AutomationEvent
 import com.taskforge.app.engine.AutomationEventBus
 import com.taskforge.app.engine.EngineStateHolder
+import com.taskforge.app.engine.HabitLogic
 import com.taskforge.app.engine.HabitStore
 import com.taskforge.app.engine.LogSink
 import com.taskforge.app.engine.TaskExecutor
@@ -97,7 +98,7 @@ class TaskForgeApp : Application() {
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -110,12 +111,35 @@ class TaskForgeApp : Application() {
                 startEngineService()
             }
         }
+
+        appScope.launch {
+            container.repository.habitsFlow.collect { rawHabits ->
+                val today = HabitLogic.todayString()
+                val yesterday = HabitLogic.yesterdayString()
+                val normalized = rawHabits.map { HabitLogic.normalizeForDate(it, today, yesterday) }
+                val doneToday = normalized.count { it.todayCount >= it.targetPerDay.coerceAtLeast(1) }
+                val bestStreak = normalized.maxOfOrNull { it.bestStreakDays } ?: 0
+                container.stateHolder.setHabitStats(doneToday, bestStreak)
+            }
+        }
     }
 
     fun startEngineService() {
         val intent = Intent(this, TaskForgeEngineService::class.java)
         runCatching {
             ContextCompat.startForegroundService(this, intent)
+        }.onFailure { err ->
+            appScope.launch {
+                runCatching {
+                    container.repository.appendLog(
+                        sourceType = "ENGINE",
+                        sourceName = "ForegroundService",
+                        status = "ERROR",
+                        message = "Gagal menjalankan layanan mesin: ${err.message ?: err::class.simpleName}",
+                        durationMs = 0L
+                    )
+                }
+            }
         }
     }
 

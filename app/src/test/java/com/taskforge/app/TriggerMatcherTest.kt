@@ -150,4 +150,80 @@ class TriggerMatcherTest {
             TriggerMatcher.evaluate(pWater, AutomationEvent.HabitCompleted("h2", "Olahraga", 1))
         )
     }
+
+    @Test
+    fun `variable and bluetooth triggers ignore unrelated events instead of firing false EXIT`() {
+        val activeVar = makeProfile(
+            TriggerType.VARIABLE_VALUE,
+            mapOf("varName" to "%Status", "op" to "EQUALS", "value" to "1"),
+            isActive = true
+        )
+        // Changing an unrelated variable must NOT fire EXIT
+        assertEquals(
+            TriggerDecision.NONE,
+            TriggerMatcher.evaluate(activeVar, AutomationEvent.VariableChanged("%RunCount", "99"))
+        )
+        // Changing the watched variable to a non-matching value fires EXIT
+        assertEquals(
+            TriggerDecision.EXIT,
+            TriggerMatcher.evaluate(activeVar, AutomationEvent.VariableChanged("%Status", "0"))
+        )
+
+        val activeBt = makeProfile(
+            TriggerType.BLUETOOTH_DEVICE,
+            mapOf("state" to "CONNECTED", "deviceName" to "Buds"),
+            isActive = true
+        )
+        // Another Bluetooth device connecting/disconnecting must NOT fire EXIT
+        assertEquals(
+            TriggerDecision.NONE,
+            TriggerMatcher.evaluate(activeBt, AutomationEvent.BluetoothChanged(false, "Car Audio"))
+        )
+        // Matching Bluetooth device disconnecting fires EXIT
+        assertEquals(
+            TriggerDecision.EXIT,
+            TriggerMatcher.evaluate(activeBt, AutomationEvent.BluetoothChanged(false, "Galaxy Buds"))
+        )
+    }
+
+    @Test
+    fun `power, screen, headset, ringer, shake, boot, intent, and outside geofence triggers work`() {
+        val power = makeProfile(TriggerType.POWER_STATE, mapOf("state" to "CONNECTED"))
+        assertEquals(TriggerDecision.ENTER, TriggerMatcher.evaluate(power, AutomationEvent.PowerChanged(true)))
+        assertEquals(TriggerDecision.EXIT, TriggerMatcher.evaluate(power.copy(isCurrentlyActive = true), AutomationEvent.PowerChanged(false)))
+
+        val screen = makeProfile(TriggerType.SCREEN_STATE, mapOf("state" to "UNLOCKED"))
+        assertEquals(TriggerDecision.FIRE_ONCE, TriggerMatcher.evaluate(screen, AutomationEvent.ScreenChanged("UNLOCKED")))
+        assertEquals(TriggerDecision.NONE, TriggerMatcher.evaluate(screen, AutomationEvent.ScreenChanged("OFF")))
+
+        val headset = makeProfile(TriggerType.HEADSET_STATE, mapOf("state" to "CONNECTED"))
+        assertEquals(TriggerDecision.ENTER, TriggerMatcher.evaluate(headset, AutomationEvent.HeadsetChanged(true)))
+
+        val ringer = makeProfile(TriggerType.RINGER_MODE, mapOf("mode" to "SILENT"))
+        assertEquals(TriggerDecision.ENTER, TriggerMatcher.evaluate(ringer, AutomationEvent.RingerModeChanged("SILENT")))
+        assertEquals(TriggerDecision.EXIT, TriggerMatcher.evaluate(ringer.copy(isCurrentlyActive = true), AutomationEvent.RingerModeChanged("NORMAL")))
+
+        val shake = makeProfile(TriggerType.SHAKE, mapOf("sensitivity" to "15"))
+        assertEquals(TriggerDecision.NONE, TriggerMatcher.evaluate(shake, AutomationEvent.ShakeDetected(12f)))
+        assertEquals(TriggerDecision.FIRE_ONCE, TriggerMatcher.evaluate(shake, AutomationEvent.ShakeDetected(16f)))
+
+        val boot = makeProfile(TriggerType.DEVICE_BOOT, emptyMap())
+        assertEquals(TriggerDecision.FIRE_ONCE, TriggerMatcher.evaluate(boot, AutomationEvent.DeviceBooted))
+
+        val intentProfile = makeProfile(TriggerType.INTENT_RECEIVED, mapOf("profileKey" to "night"))
+        assertEquals(
+            TriggerDecision.FIRE_ONCE,
+            TriggerMatcher.evaluate(intentProfile, AutomationEvent.ExternalIntent("com.taskforge.ACTION_TRIGGER", extras = mapOf("key" to "night")))
+        )
+        assertEquals(
+            TriggerDecision.NONE,
+            TriggerMatcher.evaluate(intentProfile, AutomationEvent.ExternalIntent("com.taskforge.ACTION_TRIGGER", extras = mapOf("key" to "other")))
+        )
+
+        val outsideGeo = makeProfile(
+            TriggerType.LOCATION_GEOFENCE,
+            mapOf("lat" to "-6.175392", "lng" to "106.827153", "radius" to "200", "mode" to "OUTSIDE")
+        )
+        assertEquals(TriggerDecision.ENTER, TriggerMatcher.evaluate(outsideGeo, AutomationEvent.LocationChanged(-6.2200, 106.8272)))
+    }
 }

@@ -4,6 +4,7 @@ import com.taskforge.app.data.model.ActionCondition
 import com.taskforge.app.data.model.ActionStep
 import com.taskforge.app.data.model.ActionType
 import com.taskforge.app.data.model.ComparisonOp
+import com.taskforge.app.data.model.HabitEntity
 import com.taskforge.app.data.model.ProfileEntity
 import com.taskforge.app.data.model.ProjectEntity
 import com.taskforge.app.data.model.TaskEntity
@@ -57,5 +58,23 @@ class BackupManagerTest {
     fun `rejects malformed backup JSON cleanly`() {
         val result = BackupManager.decodeBackup("bukan json")
         assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `round trips v2 backup including habits`() {
+        val habits = listOf(
+            HabitEntity(id = "h1", title = "Minum Air", targetPerDay = 8, streakDays = 4, bestStreakDays = 7)
+        )
+        val encoded = BackupManager.encodeBackup(
+            projects = listOf(ProjectEntity(id = "default", name = "Utama")),
+            profiles = emptyList(),
+            tasks = emptyList(),
+            variables = emptyList(),
+            habits = habits,
+            exportedAt = 999L
+        )
+        val decoded = BackupManager.decodeBackup(encoded)
+        assertTrue(decoded.isSuccess)
+        assertEquals(habits, decoded.getOrThrow().habits)
     }
 }

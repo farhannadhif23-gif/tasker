@@ -56,4 +56,22 @@ class HabitLogicTest {
         assertEquals(0, normalized.streakDays)
         assertEquals(4, normalized.bestStreakDays)
     }
+
+    @Test
+    fun `resetToday clears today count and removes today from completed dates`() {
+        val done = HabitEntity(
+            id = "h3",
+            title = "Baca Buku",
+            targetPerDay = 1,
+            todayCount = 1,
+            lastCheckInDate = "2026-11-29",
+            streakDays = 3,
+            bestStreakDays = 3,
+            completedDatesCsv = "2026-11-27,2026-11-28,2026-11-29"
+        )
+        val reset = HabitLogic.resetToday(done, todayDate = "2026-11-29", yesterdayDate = "2026-11-28")
+        assertEquals(0, reset.todayCount)
+        assertFalse(reset.completedDatesCsv.contains("2026-11-29"))
+        assertEquals(2, reset.streakDays)
+    }
 }

@@ -1,5 +1,6 @@
 package com.taskforge.app.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,25 +21,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.taskforge.app.engine.PromptRequest
 import com.taskforge.app.engine.TaskPromptBridge
 import com.taskforge.app.ui.theme.TaskForgeColors
 import com.taskforge.app.ui.theme.TaskForgeTheme
 
 class TaskPromptActivity : ComponentActivity() {
+    private var activeRequestState = mutableStateOf<PromptRequest?>(null)
+    private var resolvedCurrent = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val requestId = intent.getStringExtra(EXTRA_REQUEST_ID).orEmpty()
-        val req = TaskPromptBridge.getRequest(requestId)
-        if (req == null) {
+        loadRequestFromIntent(intent)
+        if (activeRequestState.value == null) {
             finish()
             return
         }
 
         setContent {
             TaskForgeTheme {
+                val req = activeRequestState.value
+                if (req == null) {
+                    finish()
+                    return@TaskForgeTheme
+                }
+                val requestId = req.id
                 if (req.isMenu) {
                     AlertDialog(
                         onDismissRequest = {
+                            resolvedCurrent = true
                             TaskPromptBridge.cancel(requestId)
                             finish()
                         },
@@ -52,6 +63,7 @@ class TaskPromptActivity : ComponentActivity() {
                                 req.options.forEach { option ->
                                     Button(
                                         onClick = {
+                                            resolvedCurrent = true
                                             TaskPromptBridge.complete(requestId, option)
                                             finish()
                                         },
@@ -69,6 +81,7 @@ class TaskPromptActivity : ComponentActivity() {
                         confirmButton = {},
                         dismissButton = {
                             TextButton(onClick = {
+                                resolvedCurrent = true
                                 TaskPromptBridge.cancel(requestId)
                                 finish()
                             }) {
@@ -77,9 +90,10 @@ class TaskPromptActivity : ComponentActivity() {
                         }
                     )
                 } else {
-                    var value by remember { mutableStateOf(req.defaultValue) }
+                    var value by remember(requestId) { mutableStateOf(req.defaultValue) }
                     AlertDialog(
                         onDismissRequest = {
+                            resolvedCurrent = true
                             TaskPromptBridge.cancel(requestId)
                             finish()
                         },
@@ -100,6 +114,7 @@ class TaskPromptActivity : ComponentActivity() {
                         },
                         confirmButton = {
                             TextButton(onClick = {
+                                resolvedCurrent = true
                                 TaskPromptBridge.complete(requestId, value)
                                 finish()
                             }) {
@@ -108,6 +123,7 @@ class TaskPromptActivity : ComponentActivity() {
                         },
                         dismissButton = {
                             TextButton(onClick = {
+                                resolvedCurrent = true
                                 TaskPromptBridge.cancel(requestId)
                                 finish()
                             }) {
@@ -118,6 +134,33 @@ class TaskPromptActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val prev = activeRequestState.value
+        if (prev != null && !resolvedCurrent) {
+            TaskPromptBridge.cancel(prev.id)
+        }
+        loadRequestFromIntent(intent)
+        if (activeRequestState.value == null) {
+            finish()
+        }
+    }
+
+    override fun onDestroy() {
+        val current = activeRequestState.value
+        if (current != null && !resolvedCurrent && !isChangingConfigurations) {
+            TaskPromptBridge.cancel(current.id)
+        }
+        super.onDestroy()
+    }
+
+    private fun loadRequestFromIntent(intent: Intent?) {
+        val requestId = intent?.getStringExtra(EXTRA_REQUEST_ID).orEmpty()
+        resolvedCurrent = false
+        activeRequestState.value = TaskPromptBridge.getRequest(requestId)
     }
 
     companion object {

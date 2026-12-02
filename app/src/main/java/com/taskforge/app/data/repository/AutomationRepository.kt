@@ -1,6 +1,7 @@
 package com.taskforge.app.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.taskforge.app.data.db.TaskForgeDatabase
 import com.taskforge.app.data.model.ActionCondition
 import com.taskforge.app.data.model.ActionStep
@@ -126,70 +127,84 @@ class AutomationRepository(
         val today = HabitLogic.todayString(now)
         val yesterday = HabitLogic.yesterdayString(now)
 
-        val focusTaskId = UUID.randomUUID().toString()
-        val focusActions = listOf(
-            ActionStep(type = ActionType.SET_RINGER_MODE, params = mapOf("mode" to "VIBRATE")),
-            ActionStep(type = ActionType.SET_VOLUME, params = mapOf("stream" to "MUSIC", "percent" to "35")),
-            ActionStep(type = ActionType.FLASH, params = mapOf("message" to "Mode Fokus Aktif! Semangat kerjanya."))
-        )
-        taskDao.upsert(
-            TaskEntity(
-                id = focusTaskId,
-                projectId = DEFAULT_PROJECT_ID,
-                name = "Mode Fokus Kerja",
-                actionsJson = encodeActions(focusActions),
-                isFavorite = true,
-                createdAt = now,
-                updatedAt = now
+        val existingFocus = taskDao.getByName("Mode Fokus Kerja")
+        val focusTaskId = existingFocus?.id ?: UUID.randomUUID().toString()
+        if (existingFocus == null) {
+            val focusActions = listOf(
+                ActionStep(type = ActionType.SET_RINGER_MODE, params = mapOf("mode" to "VIBRATE")),
+                ActionStep(type = ActionType.SET_VOLUME, params = mapOf("stream" to "MUSIC", "percent" to "35")),
+                ActionStep(type = ActionType.FLASH, params = mapOf("message" to "Mode Fokus Aktif! Semangat kerjanya."))
             )
-        )
+            taskDao.upsert(
+                TaskEntity(
+                    id = focusTaskId,
+                    projectId = DEFAULT_PROJECT_ID,
+                    name = "Mode Fokus Kerja",
+                    actionsJson = encodeActions(focusActions),
+                    isFavorite = true,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
 
-        val sleepTaskId = UUID.randomUUID().toString()
-        val sleepActions = listOf(
-            ActionStep(type = ActionType.SET_RINGER_MODE, params = mapOf("mode" to "VIBRATE")),
-            ActionStep(type = ActionType.SET_BRIGHTNESS, params = mapOf("mode" to "MANUAL", "level" to "30")),
-            ActionStep(type = ActionType.NOTIFY, params = mapOf("title" to "Waktunya Istirahat", "text" to "Detox gadget tercatat — selamat beristirahat!"))
-        )
-        taskDao.upsert(
-            TaskEntity(
-                id = sleepTaskId,
-                projectId = DEFAULT_PROJECT_ID,
-                name = "Mode Detox Tidur",
-                actionsJson = encodeActions(sleepActions),
-                createdAt = now,
-                updatedAt = now + 1
+        val existingSleep = taskDao.getByName("Mode Detox Tidur")
+        val sleepTaskId = existingSleep?.id ?: UUID.randomUUID().toString()
+        if (existingSleep == null) {
+            val sleepActions = listOf(
+                ActionStep(type = ActionType.SET_RINGER_MODE, params = mapOf("mode" to "VIBRATE")),
+                ActionStep(type = ActionType.SET_BRIGHTNESS, params = mapOf("mode" to "MANUAL", "level" to "30")),
+                ActionStep(type = ActionType.NOTIFY, params = mapOf("title" to "Waktunya Istirahat", "text" to "Detox gadget tercatat — selamat beristirahat!"))
             )
-        )
+            taskDao.upsert(
+                TaskEntity(
+                    id = sleepTaskId,
+                    projectId = DEFAULT_PROJECT_ID,
+                    name = "Mode Detox Tidur",
+                    actionsJson = encodeActions(sleepActions),
+                    createdAt = now,
+                    updatedAt = now + 1
+                )
+            )
+        }
 
-        val rewardTaskId = UUID.randomUUID().toString()
-        val rewardActions = listOf(
-            ActionStep(type = ActionType.VIBRATE, params = mapOf("durationMs" to "150,80,150")),
-            ActionStep(type = ActionType.NOTIFY, params = mapOf("title" to "Target Habit Tercapai!", "text" to "Keren! Streak harian Anda bertambah."))
-        )
-        taskDao.upsert(
-            TaskEntity(
-                id = rewardTaskId,
-                projectId = DEFAULT_PROJECT_ID,
-                name = "Apresiasi Habit Selesai",
-                actionsJson = encodeActions(rewardActions),
-                createdAt = now,
-                updatedAt = now + 2
+        val existingReward = taskDao.getByName("Apresiasi Habit Selesai")
+        val rewardTaskId = existingReward?.id ?: UUID.randomUUID().toString()
+        if (existingReward == null) {
+            val rewardActions = listOf(
+                ActionStep(type = ActionType.VIBRATE, params = mapOf("durationMs" to "150,80,150")),
+                ActionStep(type = ActionType.NOTIFY, params = mapOf("title" to "Target Habit Tercapai!", "text" to "Keren! Streak harian Anda bertambah."))
             )
-        )
+            taskDao.upsert(
+                TaskEntity(
+                    id = rewardTaskId,
+                    projectId = DEFAULT_PROJECT_ID,
+                    name = "Apresiasi Habit Selesai",
+                    actionsJson = encodeActions(rewardActions),
+                    createdAt = now,
+                    updatedAt = now + 2
+                )
+            )
+        }
 
-        profileDao.upsert(
-            ProfileEntity(
-                id = UUID.randomUUID().toString(),
-                projectId = DEFAULT_PROJECT_ID,
-                name = "Notifikasi Selamat Saat Habit Selesai",
-                enabled = true,
-                triggerType = TriggerType.HABIT_COMPLETED.name,
-                triggerConfigJson = encodeTriggerConfig(TriggerConfig(mapOf("habitTitle" to ""))),
-                entryTaskId = rewardTaskId,
-                cooldownSeconds = 2,
-                priority = 6
+        val hasHabitProfile = profileDao.getAll().any {
+            it.name.equals("Notifikasi Selamat Saat Habit Selesai", ignoreCase = true)
+        }
+        if (!hasHabitProfile) {
+            profileDao.upsert(
+                ProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    projectId = DEFAULT_PROJECT_ID,
+                    name = "Notifikasi Selamat Saat Habit Selesai",
+                    enabled = true,
+                    triggerType = TriggerType.HABIT_COMPLETED.name,
+                    triggerConfigJson = encodeTriggerConfig(TriggerConfig(mapOf("habitTitle" to ""))),
+                    entryTaskId = rewardTaskId,
+                    cooldownSeconds = 2,
+                    priority = 6
+                )
             )
-        )
+        }
 
         val defaults = listOf(
             HabitEntity(
@@ -307,9 +322,13 @@ class AutomationRepository(
 
     suspend fun deleteProject(projectId: String) {
         if (projectId == DEFAULT_PROJECT_ID) return
-        profileDao.deleteByProject(projectId)
-        taskDao.deleteByProject(projectId)
-        projectDao.deleteById(projectId)
+        db.withTransaction {
+            profileDao.deleteByProject(projectId)
+            taskDao.deleteByProject(projectId)
+            variableDao.deleteByProject(projectId)
+            habitDao.deleteByProject(projectId)
+            projectDao.deleteById(projectId)
+        }
     }
 
     // Profiles
@@ -407,23 +426,25 @@ class AutomationRepository(
     suspend fun importBackupJson(rawJson: String, replaceExisting: Boolean): Result<TaskForgeBackup> {
         val decoded = BackupManager.decodeBackup(rawJson)
         return decoded.onSuccess { backup ->
-            if (replaceExisting) {
-                profileDao.clearAll()
-                taskDao.clearAll()
-                variableDao.clearAll()
-                habitDao.clearAll()
-                projectDao.clearAll()
-            }
-            if (backup.projects.isNotEmpty()) {
-                projectDao.upsertAll(backup.projects)
-            } else if (projectDao.getAll().isEmpty()) {
-                projectDao.upsert(ProjectEntity(id = DEFAULT_PROJECT_ID, name = "Utama"))
-            }
-            taskDao.upsertAll(backup.tasks)
-            profileDao.upsertAll(backup.profiles)
-            variableDao.upsertAll(backup.variables)
-            if (backup.habits.isNotEmpty()) {
-                habitDao.upsertAll(backup.habits)
+            db.withTransaction {
+                if (replaceExisting) {
+                    profileDao.clearAll()
+                    taskDao.clearAll()
+                    variableDao.clearAll()
+                    habitDao.clearAll()
+                    projectDao.clearAll()
+                }
+                if (backup.projects.isNotEmpty()) {
+                    projectDao.upsertAll(backup.projects)
+                } else if (projectDao.getAll().isEmpty()) {
+                    projectDao.upsert(ProjectEntity(id = DEFAULT_PROJECT_ID, name = "Utama"))
+                }
+                taskDao.upsertAll(backup.tasks)
+                profileDao.upsertAll(backup.profiles)
+                variableDao.upsertAll(backup.variables)
+                if (backup.habits.isNotEmpty()) {
+                    habitDao.upsertAll(backup.habits)
+                }
             }
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -56,6 +57,8 @@ import com.taskforge.app.data.model.ComparisonOp
 import com.taskforge.app.data.model.TaskEntity
 import com.taskforge.app.service.FloatingTargetPickerService
 import com.taskforge.app.ui.theme.TaskForgeColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +69,14 @@ fun ActionConfigDialog(
     onDismiss: () -> Unit,
     onSave: (ActionStep) -> Unit
 ) {
-    val params = remember(step.id) { mutableStateMapOf<String, String>().apply { putAll(step.params) } }
+    val dialogContext = LocalContext.current
+    val initialMetrics = dialogContext.resources.displayMetrics
+    val params = remember(step.id) {
+        mutableStateMapOf<String, String>().apply {
+            putAll(defaultActionParams(step.type, initialMetrics.widthPixels, initialMetrics.heightPixels))
+            putAll(step.params)
+        }
+    }
     var useCondition by remember(step.id) {
         mutableStateOf(step.type == ActionType.IF || step.condition != null)
     }
@@ -76,11 +86,10 @@ fun ActionConfigDialog(
     var showAppPicker by remember { mutableStateOf(false) }
 
     val quickVars = remember(globalVariables) {
-        (listOf("%BATT", "%TIME", "%WIFI", "%SSID", "%CURRENT_APP", "%LAST_BT_DEVICE", "%LAST_LAT", "%LAST_LNG", "%RAM_FREE_MB", "%STORAGE_FREE_GB", "%HABIT_DONE_TODAY", "%HABIT_BEST_STREAK", "%HTTP_STATUS", "%HTTP_DATA", "%LAST_NOTIF_TITLE", "%LAST_NOTIF_TEXT") + globalVariables)
+        (listOf("%BATT", "%TIME", "%WIFI", "%SSID", "%RINGER", "%CLIP", "%CURRENT_APP", "%LAST_BT_DEVICE", "%LAST_LAT", "%LAST_LNG", "%RAM_FREE_MB", "%STORAGE_FREE_GB", "%HABIT_DONE_TODAY", "%HABIT_BEST_STREAK", "%HTTP_STATUS", "%HTTP_DATA", "%LAST_NOTIF_TITLE", "%LAST_NOTIF_TEXT") + globalVariables)
             .distinct()
     }
 
-    val dialogContext = LocalContext.current
     LaunchedEffect(step.id, step.type) {
         val app = dialogContext.applicationContext as? TaskForgeApp ?: return@LaunchedEffect
         app.container.stateHolder.pickedCoords.collect { picked ->
@@ -1055,6 +1064,49 @@ private fun VarHelperRow(vars: List<String>, onPick: (String) -> Unit) {
     }
 }
 
+private fun defaultActionParams(type: ActionType, screenW: Int, screenH: Int): Map<String, String> = when (type) {
+    ActionType.FOR_LOOP -> mapOf("varName" to "%item", "items" to "1:5")
+    ActionType.WAIT -> mapOf("durationMs" to "1000")
+    ActionType.VAR_SET -> mapOf("name" to "%hasil", "value" to "")
+    ActionType.VAR_CLEAR -> mapOf("name" to "%var")
+    ActionType.VAR_ADD -> mapOf("name" to "%Counter", "value" to "1", "wrapAround" to "0")
+    ActionType.VAR_SPLIT -> mapOf("name" to "%teks", "splitter" to ",")
+    ActionType.JSON_PARSE -> mapOf("json" to "%HTTP_DATA", "path" to "data.amount", "outputVar" to "%json_val")
+    ActionType.REGEX_EXTRACT -> mapOf("input" to "%LAST_NOTIF_TEXT", "pattern" to "\\b(\\d{4,8})\\b", "group" to "1", "outputVar" to "%otp")
+    ActionType.TEXT_TRANSFORM -> mapOf("operation" to "TRIM", "outputVar" to "%teks_hasil")
+    ActionType.RANDOM_NUMBER -> mapOf("min" to "1000", "max" to "5000", "outputVar" to "%rand")
+    ActionType.HABIT_CHECKIN -> mapOf("delta" to "1")
+    ActionType.CLICK_XY -> mapOf("x" to (screenW / 2).toString(), "y" to (screenH / 2).toString(), "durationMs" to "80")
+    ActionType.SWIPE -> mapOf(
+        "x1" to (screenW / 2).toString(),
+        "y1" to (screenH * 75 / 100).toString(),
+        "x2" to (screenW / 2).toString(),
+        "y2" to (screenH * 25 / 100).toString(),
+        "durationMs" to "350"
+    )
+    ActionType.GLOBAL_ACTION -> mapOf("action" to "BACK")
+    ActionType.NOTIFY -> mapOf("title" to "TaskForge")
+    ActionType.PROMPT_INPUT -> mapOf("title" to "Masukkan Nilai", "outputVar" to "%input")
+    ActionType.PROMPT_MENU -> mapOf("title" to "Pilih Aksi", "options" to "Mode Kerja,Mode Gaming,Mode Tidur", "outputVar" to "%pilihan")
+    ActionType.REPLY_NOTIFICATION -> mapOf("packageFilter" to "com.whatsapp", "replyText" to "Maaf sedang sibuk, nanti saya balas ya!")
+    ActionType.VIBRATE -> mapOf("durationMs" to "200")
+    ActionType.SAY_TTS -> mapOf("lang" to "id-ID")
+    ActionType.BEEP -> mapOf("durationMs" to "200")
+    ActionType.SET_VOLUME -> mapOf("stream" to "MUSIC", "percent" to "50")
+    ActionType.MEDIA_CONTROL -> mapOf("command" to "PLAY_PAUSE")
+    ActionType.SET_RINGER_MODE -> mapOf("mode" to "VIBRATE")
+    ActionType.SET_BRIGHTNESS -> mapOf("mode" to "MANUAL", "level" to "128")
+    ActionType.FLASHLIGHT -> mapOf("mode" to "TOGGLE")
+    ActionType.OPEN_URL -> mapOf("url" to "https://")
+    ActionType.SHARE_TEXT -> mapOf("title" to "Bagikan via")
+    ActionType.WHATSAPP_SEND -> mapOf("phone" to "628")
+    ActionType.HTTP_REQUEST -> mapOf("method" to "GET", "url" to "https://", "outputVar" to "%HttpResult")
+    ActionType.WRITE_FILE -> mapOf("fileName" to "catatan.txt")
+    ActionType.READ_FILE -> mapOf("fileName" to "catatan.txt", "outputVar" to "%file_data")
+    ActionType.SEND_INTENT -> mapOf("action" to "com.taskforge.CUSTOM_EVENT")
+    else -> emptyMap()
+}
+
 @Composable
 fun InstalledAppPickerDialog(
     onDismiss: () -> Unit,
@@ -1062,17 +1114,23 @@ fun InstalledAppPickerDialog(
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
-    val apps = remember {
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            .map { resolve ->
-                val label = resolve.loadLabel(pm).toString()
-                val pkg = resolve.activityInfo.packageName
-                label to pkg
-            }
-            .distinctBy { it.second }
-            .sortedBy { it.first.lowercase() }
+    var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                .map { resolve ->
+                    val label = resolve.loadLabel(pm).toString()
+                    val pkg = resolve.activityInfo.packageName
+                    label to pkg
+                }
+                .distinctBy { it.second }
+                .sortedBy { it.first.lowercase() }
+        }
+        loading = false
     }
     val filtered = apps.filter {
         search.isBlank() || it.first.contains(search, ignoreCase = true) || it.second.contains(search, ignoreCase = true)
@@ -1092,18 +1150,28 @@ fun InstalledAppPickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(filtered, key = { it.second }) { (label, pkg) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(TaskForgeColors.SurfaceElevated)
-                                .clickable { onSelect(pkg) }
-                                .padding(10.dp)
-                        ) {
-                            Text(label, fontWeight = FontWeight.SemiBold, color = TaskForgeColors.TextPrimary, fontSize = 13.sp)
-                            Text(pkg, fontFamily = FontFamily.Monospace, color = TaskForgeColors.TextSecondary, fontSize = 11.sp)
+                if (loading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(color = TaskForgeColors.Amber)
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(filtered, key = { it.second }) { (label, pkg) ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TaskForgeColors.SurfaceElevated)
+                                    .clickable { onSelect(pkg) }
+                                    .padding(10.dp)
+                            ) {
+                                Text(label, fontWeight = FontWeight.SemiBold, color = TaskForgeColors.TextPrimary, fontSize = 13.sp)
+                                Text(pkg, fontFamily = FontFamily.Monospace, color = TaskForgeColors.TextSecondary, fontSize = 11.sp)
+                            }
                         }
                     }
                 }

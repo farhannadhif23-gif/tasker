@@ -104,7 +104,7 @@ fun BackupDialog(
     onDismiss: () -> Unit,
     onImportJson: (String, Boolean) -> Unit,
     onExportFile: () -> Unit,
-    onImportFile: () -> Unit
+    onImportFile: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     var jsonText by remember(initialJson) { mutableStateOf(initialJson) }
@@ -124,7 +124,7 @@ fun BackupDialog(
                     ) {
                         Text("Simpan File", fontSize = 12.sp)
                     }
-                    OutlinedButton(onClick = onImportFile, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { onImportFile(replaceExisting) }, modifier = Modifier.weight(1f)) {
                         Text("Buka File", fontSize = 12.sp)
                     }
                 }

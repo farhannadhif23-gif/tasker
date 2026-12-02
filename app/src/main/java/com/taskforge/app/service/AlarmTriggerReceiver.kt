@@ -11,6 +11,9 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val profileId = intent.getStringExtra(EXTRA_PROFILE_ID) ?: return
         val app = context.applicationContext as? TaskForgeApp ?: return
+        if (app.container.repository.isEngineEnabled()) {
+            app.startEngineService()
+        }
         val cal = Calendar.getInstance()
         val dayIso = when (cal.get(Calendar.DAY_OF_WEEK)) {
             Calendar.MONDAY -> 1

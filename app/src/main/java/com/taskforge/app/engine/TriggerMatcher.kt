@@ -77,6 +77,7 @@ object TriggerMatcher {
         val config = parseConfig(profile.triggerConfigJson)
 
         if (!isRelevantEvent(triggerType, event)) return TriggerDecision.NONE
+        if (!isTargetedEvent(triggerType, config, event)) return TriggerDecision.NONE
 
         val cooldownMs = profile.cooldownSeconds.coerceAtLeast(0) * 1000L
         val inCooldown = cooldownMs > 0L && (nowMs - profile.lastTriggeredAt) < cooldownMs
@@ -119,6 +120,21 @@ object TriggerMatcher {
         TriggerType.SHAKE -> event is AutomationEvent.ShakeDetected
         TriggerType.INTENT_RECEIVED -> event is AutomationEvent.ExternalIntent
     }
+
+    private fun isTargetedEvent(type: TriggerType, config: TriggerConfig, event: AutomationEvent): Boolean =
+        when (type) {
+            TriggerType.VARIABLE_VALUE -> {
+                val varEvent = event as? AutomationEvent.VariableChanged ?: return false
+                val targetName = VariableResolver.normalizeName(config.get("varName", ""))
+                targetName != "%" && targetName.equals(varEvent.name, ignoreCase = true)
+            }
+            TriggerType.BLUETOOTH_DEVICE -> {
+                val bt = event as? AutomationEvent.BluetoothChanged ?: return false
+                val nameFilter = config.get("deviceName", "").trim()
+                nameFilter.isEmpty() || bt.deviceName.contains(nameFilter, ignoreCase = true)
+            }
+            else -> true
+        }
 
     private fun matchesStateCondition(
         type: TriggerType,

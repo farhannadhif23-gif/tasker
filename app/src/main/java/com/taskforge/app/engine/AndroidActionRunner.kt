@@ -37,11 +37,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 class AndroidActionRunner(
@@ -339,15 +341,15 @@ class AndroidActionRunner(
 
         val spoken = withTimeoutOrNull(12_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
-                var tts: TextToSpeech? = null
+                val ttsRef = AtomicReference<TextToSpeech?>(null)
                 val utteranceId = UUID.randomUUID().toString()
-                tts = TextToSpeech(context.applicationContext) { status ->
-                    if (status != TextToSpeech.SUCCESS) {
-                        tts?.shutdown()
+                val instance = TextToSpeech(context.applicationContext) { status ->
+                    val engine = ttsRef.get()
+                    if (status != TextToSpeech.SUCCESS || engine == null) {
+                        engine?.shutdown()
                         if (cont.isActive) cont.resume(false)
                         return@TextToSpeech
                     }
-                    val engine = tts ?: return@TextToSpeech
                     engine.language = Locale.forLanguageTag(langTag)
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(uid: String?) {}
@@ -361,10 +363,20 @@ class AndroidActionRunner(
                             engine.shutdown()
                             if (cont.isActive) cont.resume(false)
                         }
+
+                        override fun onError(uid: String?, errorCode: Int) {
+                            engine.shutdown()
+                            if (cont.isActive) cont.resume(false)
+                        }
                     })
-                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    val speakResult = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    if (speakResult == TextToSpeech.ERROR) {
+                        engine.shutdown()
+                        if (cont.isActive) cont.resume(false)
+                    }
                 }
-                cont.invokeOnCancellation { tts?.shutdown() }
+                ttsRef.set(instance)
+                cont.invokeOnCancellation { ttsRef.getAndSet(null)?.shutdown() }
             }
         } ?: false
 
@@ -374,13 +386,16 @@ class AndroidActionRunner(
 
     private suspend fun handleBeep(params: Map<String, String>): ActionResult {
         val duration = params["durationMs"]?.toIntOrNull()?.coerceIn(50, 2000) ?: 200
-        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+        val tg = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80) }
+            .getOrElse { return ActionResult(false, "Gagal inisialisasi Beep: ${it.message}") }
         return try {
             tg.startTone(ToneGenerator.TONE_PROP_BEEP, duration)
             delay(duration + 60L)
             ActionResult(true, "Beep ${duration}ms")
+        } catch (e: Exception) {
+            ActionResult(false, "Gagal memutar Beep: ${e.message}")
         } finally {
-            tg.release()
+            runCatching { tg.release() }
         }
     }
 
@@ -396,8 +411,12 @@ class AndroidActionRunner(
         val percent = params["percent"]?.toIntOrNull()?.coerceIn(0, 100) ?: 50
         val maxVol = audio.getStreamMaxVolume(stream)
         val target = ((maxVol * percent) / 100f).toInt().coerceIn(0, maxVol)
-        audio.setStreamVolume(stream, target, 0)
-        return ActionResult(true, "Volume ${params["stream"] ?: "MUSIC"} -> $percent% ($target/$maxVol)")
+        return runCatching {
+            audio.setStreamVolume(stream, target, 0)
+            ActionResult(true, "Volume ${params["stream"] ?: "MUSIC"} -> $percent% ($target/$maxVol)")
+        }.getOrElse {
+            ActionResult(false, "Gagal ubah volume (cek izin DND): ${it.message}")
+        }
     }
 
     private fun handleSetRingerMode(params: Map<String, String>): ActionResult {
@@ -414,8 +433,12 @@ class AndroidActionRunner(
         ) {
             return ActionResult(false, "Izin Akses Jangan Ganggu (DND) belum diberikan")
         }
-        audio.ringerMode = target
-        return ActionResult(true, "Mode dering -> ${params["mode"] ?: "NORMAL"}")
+        return runCatching {
+            audio.ringerMode = target
+            ActionResult(true, "Mode dering -> ${params["mode"] ?: "NORMAL"}")
+        }.getOrElse {
+            ActionResult(false, "Gagal ubah mode dering (izin DND diperlukan): ${it.message}")
+        }
     }
 
     private fun handleSetBrightness(params: Map<String, String>): ActionResult {
@@ -459,9 +482,13 @@ class AndroidActionRunner(
             "OFF" -> false
             else -> !torchEnabled
         }
-        cm.setTorchMode(cameraId, nextState)
-        torchEnabled = nextState
-        return ActionResult(true, if (nextState) "Senter NYALA" else "Senter MATI")
+        return runCatching {
+            cm.setTorchMode(cameraId, nextState)
+            torchEnabled = nextState
+            ActionResult(true, if (nextState) "Senter NYALA" else "Senter MATI")
+        }.getOrElse {
+            ActionResult(false, "Gagal mengatur senter: ${it.message}")
+        }
     }
 
     private fun handleLaunchApp(params: Map<String, String>): ActionResult {
@@ -470,8 +497,12 @@ class AndroidActionRunner(
         val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
             ?: return ActionResult(false, "Aplikasi tidak ditemukan: $pkg")
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
-        return ActionResult(true, "Membuka $pkg")
+        return runCatching {
+            context.startActivity(launchIntent)
+            ActionResult(true, "Membuka $pkg")
+        }.getOrElse {
+            ActionResult(false, "Gagal membuka $pkg: ${it.message}")
+        }
     }
 
     private fun handleOpenUrl(params: Map<String, String>): ActionResult {
@@ -481,8 +512,12 @@ class AndroidActionRunner(
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
-        return ActionResult(true, "Membuka $normalized")
+        return runCatching {
+            context.startActivity(intent)
+            ActionResult(true, "Membuka $normalized")
+        }.getOrElse {
+            ActionResult(false, "Gagal membuka URL: ${it.message}")
+        }
     }
 
     private fun handleShareText(params: Map<String, String>): ActionResult {
@@ -496,8 +531,12 @@ class AndroidActionRunner(
         val chooser = Intent.createChooser(sendIntent, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
-        return ActionResult(true, "Membuka dialog Bagikan (${text.length} karakter)")
+        return runCatching {
+            context.startActivity(chooser)
+            ActionResult(true, "Membuka dialog Bagikan (${text.length} karakter)")
+        }.getOrElse {
+            ActionResult(false, "Gagal membuka dialog Bagikan: ${it.message}")
+        }
     }
 
     private suspend fun handleClipboard(params: Map<String, String>): ActionResult {
@@ -518,13 +557,16 @@ class AndroidActionRunner(
             val body = params["body"].orEmpty()
             val outputVar = params["outputVar"].orEmpty().trim()
 
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                doInput = true
-            }
+            var conn: HttpURLConnection? = null
             try {
+                val connection = URL(urlStr).openConnection() as? HttpURLConnection
+                    ?: return@withContext ActionResult(false, "Skema URL harus http:// atau https://")
+                conn = connection.apply {
+                    requestMethod = method
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    doInput = true
+                }
                 headersRaw.lines().forEach { line ->
                     val idx = line.indexOf(':')
                     if (idx > 0) {
@@ -539,7 +581,7 @@ class AndroidActionRunner(
                 }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val responseText = stream?.use { readBoundedUtf8(it, MAX_IO_BYTES) }.orEmpty()
                 stateHolder.setLastHttp(code.toString(), responseText)
 
                 val out = mutableMapOf(
@@ -557,35 +599,43 @@ class AndroidActionRunner(
             } catch (e: Exception) {
                 ActionResult(false, "HTTP error: ${e.message ?: e::class.simpleName}")
             } finally {
-                conn.disconnect()
+                conn?.disconnect()
             }
         }
 
     private suspend fun handleWriteFile(params: Map<String, String>): ActionResult =
         withContext(Dispatchers.IO) {
-            val fileName = sanitizeFileName(params["fileName"].orEmpty().ifBlank { "output.txt" })
-            val content = params["content"].orEmpty()
-            val append = params["append"] == "true"
-            val dir = File(context.filesDir, "automation").apply { mkdirs() }
-            val file = File(dir, fileName)
-            if (append) file.appendText(content) else file.writeText(content)
-            ActionResult(true, "Menulis ke automation/$fileName (${content.length} karakter)")
+            runCatching {
+                val fileName = sanitizeFileName(params["fileName"].orEmpty().ifBlank { "output.txt" })
+                val content = params["content"].orEmpty()
+                val append = params["append"] == "true"
+                val dir = File(context.filesDir, "automation").apply { mkdirs() }
+                val file = File(dir, fileName)
+                if (append) file.appendText(content) else file.writeText(content)
+                ActionResult(true, "Menulis ke automation/$fileName (${content.length} karakter)")
+            }.getOrElse {
+                ActionResult(false, "Gagal menulis file: ${it.message}")
+            }
         }
 
     private suspend fun handleReadFile(params: Map<String, String>): ActionResult =
         withContext(Dispatchers.IO) {
-            val fileName = sanitizeFileName(params["fileName"].orEmpty().ifBlank { "output.txt" })
-            val outputVar = VariableResolver.normalizeName(params["outputVar"].orEmpty().ifBlank { "%file_data" })
-            val file = File(File(context.filesDir, "automation"), fileName)
-            if (!file.exists()) {
-                return@withContext ActionResult(false, "File tidak ditemukan: automation/$fileName")
+            runCatching {
+                val fileName = sanitizeFileName(params["fileName"].orEmpty().ifBlank { "output.txt" })
+                val outputVar = VariableResolver.normalizeName(params["outputVar"].orEmpty().ifBlank { "%file_data" })
+                val file = File(File(context.filesDir, "automation"), fileName)
+                if (!file.exists()) {
+                    return@runCatching ActionResult(false, "File tidak ditemukan: automation/$fileName")
+                }
+                val text = file.inputStream().use { readBoundedUtf8(it, MAX_IO_BYTES) }
+                ActionResult(
+                    ok = true,
+                    message = "Membaca automation/$fileName (${text.length} karakter)",
+                    outputVars = mapOf(outputVar to text)
+                )
+            }.getOrElse {
+                ActionResult(false, "Gagal membaca file: ${it.message}")
             }
-            val text = file.readText()
-            ActionResult(
-                ok = true,
-                message = "Membaca automation/$fileName (${text.length} karakter)",
-                outputVars = mapOf(outputVar to text)
-            )
         }
 
     private fun handleSendIntent(params: Map<String, String>): ActionResult {
@@ -597,8 +647,26 @@ class AndroidActionRunner(
         if (extraKey.isNotEmpty()) {
             intent.putExtra(extraKey, extraVal)
         }
-        context.sendBroadcast(intent)
-        return ActionResult(true, "Broadcast terkirim: $action")
+        return runCatching {
+            context.sendBroadcast(intent)
+            ActionResult(true, "Broadcast terkirim: $action")
+        }.getOrElse {
+            ActionResult(false, "Gagal kirim broadcast: ${it.message}")
+        }
+    }
+
+    private fun readBoundedUtf8(input: InputStream, maxBytes: Int): String {
+        val buf = ByteArray(4096)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - total)
+            val n = input.read(buf, 0, toRead)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun sanitizeFileName(raw: String): String {
@@ -608,5 +676,6 @@ class AndroidActionRunner(
 
     companion object {
         const val CHANNEL_ALERTS = "taskforge_alerts"
+        private const val MAX_IO_BYTES = 512 * 1024
     }
 }

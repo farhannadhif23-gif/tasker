@@ -93,9 +93,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val today = HabitLogic.todayString()
         val yesterday = HabitLogic.yesterdayString()
         val habits = rawHabits.map { HabitLogic.normalizeForDate(it, today, yesterday) }
-        val doneToday = habits.count { it.todayCount >= it.targetPerDay.coerceAtLeast(1) }
-        val bestStreak = habits.maxOfOrNull { it.bestStreakDays } ?: 0
-        app.container.stateHolder.setHabitStats(doneToday, bestStreak)
 
         val validSelected = if (projects.any { it.id == selectedId }) selectedId
         else projects.firstOrNull()?.id ?: AutomationRepository.DEFAULT_PROJECT_ID
@@ -161,14 +158,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopRunningTask() {
         val job = activeManualJob
+        var stopped = false
         if (job != null && job.isActive) {
             job.cancel()
             activeManualJob = null
+            stopped = true
+        }
+        if (app.container.stateHolder.cancelAllRunningJobs()) {
+            stopped = true
+        }
+        if (stopped) {
             _messages.tryEmit("Task yang sedang berjalan dihentikan")
         } else {
             app.container.stateHolder.setRunningStep(null, -1, null)
             _messages.tryEmit("Status eksekusi direset")
         }
+    }
+
+    fun emitMessage(message: String) {
+        _messages.tryEmit(message)
     }
 
     fun simulateEvent(event: AutomationEvent, label: String) {
@@ -298,7 +306,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeManualJob?.cancel()
         activeManualJob = viewModelScope.launch {
             try {
-                val tempTask = TaskEntity(
+                val existing = repo.getTaskById(taskId)
+                val tempTask = existing?.copy(
+                    name = taskName,
+                    actionsJson = repo.encodeActions(steps)
+                ) ?: TaskEntity(
                     id = taskId,
                     projectId = uiState.value.selectedProjectId,
                     name = taskName,

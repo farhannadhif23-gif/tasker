@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,22 +92,47 @@ fun ProfileEditorScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    var loadedId by remember { mutableStateOf(profileId ?: UUID.randomUUID().toString()) }
-    var name by remember { mutableStateOf("Profile Baru") }
-    var enabled by remember { mutableStateOf(true) }
-    var triggerType by remember { mutableStateOf(TriggerType.BATTERY_LEVEL) }
-    val params = remember { mutableStateMapOf<String, String>() }
-    val constraints = remember { mutableStateListOf<ProfileConstraint>() }
-    var constraintMode by remember { mutableStateOf("ALL") }
+    var initialized by rememberSaveable(profileId) { mutableStateOf(false) }
+    var loadedId by rememberSaveable(profileId) { mutableStateOf(profileId ?: UUID.randomUUID().toString()) }
+    var name by rememberSaveable(profileId) { mutableStateOf("Profile Baru") }
+    var enabled by rememberSaveable(profileId) { mutableStateOf(true) }
+    var triggerTypeName by rememberSaveable(profileId) { mutableStateOf(TriggerType.BATTERY_LEVEL.name) }
+    var savedParamsJson by rememberSaveable(profileId) { mutableStateOf("") }
+    var savedConstraintsJson by rememberSaveable(profileId) { mutableStateOf("") }
+    var triggerType by remember { mutableStateOf(runCatching { TriggerType.valueOf(triggerTypeName) }.getOrDefault(TriggerType.BATTERY_LEVEL)) }
+    val params = remember {
+        mutableStateMapOf<String, String>().apply {
+            if (savedParamsJson.isNotEmpty()) {
+                putAll(viewModel.decodeTriggerConfig(savedParamsJson).params)
+            }
+        }
+    }
+    val constraints = remember {
+        mutableStateListOf<ProfileConstraint>().apply {
+            if (savedConstraintsJson.isNotEmpty()) {
+                addAll(viewModel.decodeConstraints(savedConstraintsJson))
+            }
+        }
+    }
+    var constraintMode by rememberSaveable(profileId) { mutableStateOf("ALL") }
     var showAddConstraintDialog by remember { mutableStateOf(false) }
-    var entryTaskId by remember { mutableStateOf("") }
-    var exitTaskId by remember { mutableStateOf<String?>(null) }
-    var cooldownStr by remember { mutableStateOf("10") }
-    var priorityStr by remember { mutableStateOf("5") }
+    var entryTaskId by rememberSaveable(profileId) { mutableStateOf("") }
+    var exitTaskId by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
+    var cooldownStr by rememberSaveable(profileId) { mutableStateOf("10") }
+    var priorityStr by rememberSaveable(profileId) { mutableStateOf("5") }
     var showQuickTaskDialog by remember { mutableStateOf(false) }
     var creatingForExitTask by remember { mutableStateOf(false) }
 
+    LaunchedEffect(triggerType, params.toMap(), constraints.toList()) {
+        triggerTypeName = triggerType.name
+        if (initialized) {
+            savedParamsJson = viewModel.encodeTriggerConfig(TriggerConfig(params.toMap()))
+            savedConstraintsJson = viewModel.encodeConstraints(constraints.toList())
+        }
+    }
+
     LaunchedEffect(profileId) {
+        if (initialized) return@LaunchedEffect
         if (profileId != null) {
             val existing = viewModel.getProfile(profileId)
             if (existing != null) {
@@ -114,10 +141,13 @@ fun ProfileEditorScreen(
                 enabled = existing.enabled
                 triggerType = runCatching { TriggerType.valueOf(existing.triggerType) }
                     .getOrDefault(TriggerType.BATTERY_LEVEL)
+                triggerTypeName = triggerType.name
                 params.clear()
                 params.putAll(viewModel.decodeTriggerConfig(existing.triggerConfigJson).params)
                 constraints.clear()
                 constraints.addAll(viewModel.decodeConstraints(existing.constraintsJson))
+                savedParamsJson = existing.triggerConfigJson
+                savedConstraintsJson = existing.constraintsJson
                 constraintMode = existing.constraintMode
                 entryTaskId = existing.entryTaskId
                 exitTaskId = existing.exitTaskId
@@ -127,6 +157,15 @@ fun ProfileEditorScreen(
         } else {
             params.clear()
             params.putAll(viewModel.defaultTriggerConfig(triggerType).params)
+            savedParamsJson = viewModel.encodeTriggerConfig(TriggerConfig(params.toMap()))
+            savedConstraintsJson = viewModel.encodeConstraints(constraints.toList())
+            entryTaskId = state.tasks.firstOrNull()?.id ?: state.allTasks.firstOrNull()?.id.orEmpty()
+        }
+        initialized = true
+    }
+
+    LaunchedEffect(state.allTasks, initialized) {
+        if (initialized && entryTaskId.isBlank()) {
             entryTaskId = state.tasks.firstOrNull()?.id ?: state.allTasks.firstOrNull()?.id.orEmpty()
         }
     }
@@ -491,7 +530,12 @@ private fun TriggerConfigFields(
                         if (loc != null) {
                             params["lat"] = String.format(java.util.Locale.US, "%.6f", loc.latitude)
                             params["lng"] = String.format(java.util.Locale.US, "%.6f", loc.longitude)
+                            Toast.makeText(context, "Lokasi GPS berhasil diambil", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Lokasi belum tersedia. Aktifkan GPS lalu coba lagi.", Toast.LENGTH_SHORT).show()
                         }
+                    } else {
+                        Toast.makeText(context, "Izin Lokasi belum diberikan. Buka menu Izin.", Toast.LENGTH_SHORT).show()
                     }
                 },
                 modifier = Modifier.fillMaxWidth()

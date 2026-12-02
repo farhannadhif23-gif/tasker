@@ -5,11 +5,18 @@ import android.service.quicksettings.TileService
 import com.taskforge.app.TaskForgeApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class TaskForgeQuickTileService : TileService() {
 
-    private val tileScope = CoroutineScope(Dispatchers.Default)
+    private val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onDestroy() {
+        tileScope.cancel()
+        super.onDestroy()
+    }
 
     override fun onStartListening() {
         super.onStartListening()

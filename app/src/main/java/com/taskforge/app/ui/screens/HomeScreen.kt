@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,7 +51,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -87,7 +89,7 @@ fun HomeScreen(
     onEditTask: (String) -> Unit,
     onOpenPermissions: () -> Unit,
     onExportToSaf: () -> Unit,
-    onImportFromSaf: () -> Unit
+    onImportFromSaf: (Boolean) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -232,8 +234,9 @@ fun HomeScreen(
                 "VAR (${state.variables.size})",
                 "LOG (${state.logs.size})"
             )
-            TabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
+                edgePadding = 4.dp,
                 containerColor = TaskForgeColors.Surface,
                 contentColor = TaskForgeColors.Amber
             ) {
@@ -432,9 +435,9 @@ fun HomeScreen(
                 showBackupDialog = false
                 onExportToSaf()
             },
-            onImportFile = {
+            onImportFile = { replace ->
                 showBackupDialog = false
-                onImportFromSaf()
+                onImportFromSaf(replace)
             }
         )
     }
@@ -602,7 +605,12 @@ private fun TriggerSimulatorDialog(
         containerColor = TaskForgeColors.Surface,
         title = { Text("Simulator Trigger (Uji Profile)", color = TaskForgeColors.Amber, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     "Kirim event palsu untuk menguji apakah Profile aktif kamu merespons dengan benar:",
                     fontSize = 12.sp,
@@ -706,6 +714,7 @@ private fun ProjectsBar(
         tonalElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .border(width = 1.dp, color = TaskForgeColors.Border)
     ) {
         Row(

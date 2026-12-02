@@ -9,17 +9,15 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.taskforge.app.R
 import com.taskforge.app.TaskForgeApp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class TaskWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        val app = context.applicationContext as? TaskForgeApp ?: return
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        app.appScope.launch {
             try {
-                val app = context.applicationContext as TaskForgeApp
                 val allTasks = app.container.repository.getAllTasks()
                 val firstTask = allTasks.firstOrNull { it.isFavorite } ?: allTasks.firstOrNull()
                 for (widgetId in appWidgetIds) {
@@ -50,22 +48,17 @@ class TaskWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_RUN_WIDGET_TASK) {
-            val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.Default).launch {
-                try {
-                    val app = context.applicationContext as TaskForgeApp
-                    val explicitId = intent.getStringExtra(EXTRA_TASK_ID)
-                    val target = explicitId?.let { app.container.repository.getTaskById(it) }
-                        ?: app.container.repository.getAllTasks().firstOrNull()
-                    if (target != null) {
-                        app.container.taskExecutor.executeTask(
-                            task = target,
-                            sourceType = "WIDGET",
-                            sourceName = target.name
-                        )
-                    }
-                } finally {
-                    pendingResult.finish()
+            val app = context.applicationContext as? TaskForgeApp ?: return
+            val explicitId = intent.getStringExtra(EXTRA_TASK_ID)
+            app.appScope.launch {
+                val target = explicitId?.let { app.container.repository.getTaskById(it) }
+                    ?: app.container.repository.getAllTasks().firstOrNull()
+                if (target != null) {
+                    app.container.taskExecutor.executeTask(
+                        task = target,
+                        sourceType = "WIDGET",
+                        sourceName = target.name
+                    )
                 }
             }
         }

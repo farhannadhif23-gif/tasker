@@ -1,6 +1,7 @@
 package com.taskforge.app.engine
 
 import android.app.ActivityManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -60,6 +61,17 @@ class AndroidSystemVariablesProvider(
             val max = it.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1)
             (it.getStreamVolume(AudioManager.STREAM_RING) * 100) / max
         } ?: 0
+        val ringerMode = when (audio?.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "SILENT"
+            AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
+            else -> "NORMAL"
+        }
+        val clipText = runCatching {
+            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cb?.primaryClip
+            if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+            else ""
+        }.getOrDefault("")
 
         val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val screenState = if (power?.isInteractive == true) "ON" else "OFF"
@@ -108,6 +120,8 @@ class AndroidSystemVariablesProvider(
             "%TIMEMS" to System.currentTimeMillis().toString(),
             "%VOLM" to volMedia.toString(),
             "%VOLR" to volRing.toString(),
+            "%RINGER" to ringerMode,
+            "%CLIP" to clipText,
             "%SCREEN" to screenState,
             "%BRIGHT" to brightness.toString(),
             "%RAM_FREE_MB" to ramFreeMb,
